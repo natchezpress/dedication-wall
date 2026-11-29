@@ -844,6 +844,55 @@ async function dogOfTheDay(env, day = centralDay()) {
 }
 const centralTomorrow = (ts = Date.now()) => centralDay(ts + 26 * 3600 * 1000 - centralHour(ts) * 3600 * 1000);
 
+// 11/29 (Brock): the featured dog is chosen by name, with “Automatic” first and the default, and entry ids
+// stay behind the scenes, on /admin and in Nat alike. One picture of it serves both: the mode, the dog
+// Brock chose (if any), this period's dog and the next one, each with its card, and every dog he can choose.
+// While a dog is chosen it is also the next one; “Automatic” goes back to taking turns from the next period.
+async function featuredState(env) {
+  const s = await settings(env);
+  const f = feature(s.dotdCadence);
+  const { results } = await env.DB.prepare(`SELECT id, dog_name, mode, card_key, live_at FROM entries
+    WHERE status = 'live' AND is_test = 0 ORDER BY dog_name COLLATE NOCASE, live_at`).all();
+  const card = (e) => `${site(env)}/p/${e.id}/card.jpg${picV(e.card_key) ? `?v=${picV(e.card_key)}` : ''}`;
+  const dog = (e) => (e ? { id: e.id, name: e.dog_name, in_memory: e.mode === 'in_memory', card: card(e) } : null);
+  const centralDate = (ts) => new Date(ts * 1000).toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric' });
+  const dup = new Set(results.map((e) => e.dog_name.toLowerCase()).filter((n, i, a) => a.indexOf(n) !== i));
+  const choices = results.map((e) => ({ ...dog(e),
+    label: `${e.dog_name}${e.mode === 'in_memory' ? ' (In Memory)' : ''}${dup.has(e.dog_name.toLowerCase()) ? ` · posted ${centralDate(e.live_at)}` : ''}` }));
+  const chosen = s.dogOfTheDay ? results.find((e) => e.id === s.dogOfTheDay) : null;
+  const day = centralDay();
+  const current = await dogOfTheDay(env, day);
+  const nextStart = f.weekly ? dayAdd(weekStart(day), 7) : dayAdd(day, 1);
+  const nextRow = chosen || (await (async () => {
+    const n = await nextInLine(env, nextStart);
+    return n ? env.DB.prepare('SELECT id, dog_name, mode, card_key FROM entries WHERE id = ?').bind(n.id).first() : null;
+  })());
+  return {
+    mode: f.weekly ? 'weekly' : 'daily', name: f.name,
+    automatic: !chosen,
+    chosen: dog(chosen),
+    chosen_gone: !!(s.dogOfTheDay && !chosen), // a chosen dog that has since left the wall: it's automatic again
+    current: current ? { ...dog(current), since: periodStart(s.dotdCadence, day) } : null,
+    next: nextRow ? { ...dog(nextRow), from: nextStart } : null,
+    choices,
+  };
+}
+async function setFeatured(env, b) {
+  const stmts = [];
+  const put = (k, v) => env.DB.prepare('INSERT INTO settings (key, value, updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at').bind(k, v, now());
+  if ('mode' in b) {
+    if (!['weekly', 'daily'].includes(String(b.mode))) return 'mode is weekly or daily';
+    stmts.push(put('dotd_cadence', String(b.mode)));
+  }
+  if ('choose' in b) {
+    const id = b.choose ? String(b.choose) : '';
+    if (id && !(await env.DB.prepare('SELECT 1 FROM entries WHERE id = ? AND status = \'live\' AND is_test = 0').bind(id).first())) return 'that dog isn’t on the wall';
+    stmts.push(put('dog_of_the_day', id));
+  }
+  if (stmts.length) await env.DB.batch(stmts);
+  return null;
+}
+
 // ---------------------------------------------------------------- the morning: the featured dog goes out
 // On the first morning of its period (Monday, when weekly) the dog's person gets one email at the 9 or
 // 10 a.m. Central tick (the dog's picture and a one-tap share). Phones get their notification that morning
@@ -1370,11 +1419,19 @@ async function admin(env, request, url) {
     }
     return json({ ok: true, id, status: to });
   }
+  if (p === 'featured' && request.method === 'GET') return json({ ok: true, featured: await featuredState(env) });
+  if (p === 'featured' && request.method === 'POST') {
+    // {"choose": "<entry id>"} or {"choose": null} for Automatic; optional {"mode": "weekly"|"daily"}.
+    const err = await setFeatured(env, await request.json().catch(() => ({})));
+    if (err) return bad(err);
+    return json({ ok: true, featured: await featuredState(env) });
+  }
   if (p === 'settings' && request.method === 'GET') return json({ ok: true, settings: await settings(env) });
   if (p === 'settings' && request.method === 'POST') {
     const b = await request.json().catch(() => ({}));
     const allowed = ['terms_version', 'dog_of_the_day', 'notify_live', 'dotd_cadence'];
     if ('dotd_cadence' in b && !['daily', 'weekly'].includes(String(b.dotd_cadence))) return bad('dotd_cadence is daily or weekly');
+    if (b.dog_of_the_day && !(await env.DB.prepare('SELECT 1 FROM entries WHERE id = ? AND status = \'live\' AND is_test = 0').bind(String(b.dog_of_the_day)).first())) return bad('that dog isn’t on the wall');
     const stmts = [];
     for (const [k, v] of Object.entries(b)) {
       if (!allowed.includes(k)) continue;
@@ -1448,9 +1505,7 @@ async function adminPage(env, request, url) {
   if (url.searchParams.get('token')) headers['set-cookie'] = `dw_admin=${await sha256(`${adminToken(env)}|admin`)}; Path=/; Max-Age=${90 * 86400}; HttpOnly; SameSite=Lax; Secure`;
   const s = await settings(env);
   const f = feature(s.dotdCadence);
-  const dotdToday = await dogOfTheDay(env);
-  const nextId = (await nextInLine(env, f.weekly ? dayAdd(weekStart(centralDay()), 7) : centralTomorrow()))?.id;
-  const dotdNext = nextId ? await env.DB.prepare('SELECT dog_name FROM entries WHERE id = ?').bind(nextId).first() : null;
+  const fs = await featuredState(env);
   const pushPhones = (await env.DB.prepare('SELECT COUNT(*) AS n FROM push_subs').first()).n;
   const { results: queue } = await env.DB.prepare('SELECT id, dog_name, line, mode, owner_email, screen_result, created_at, is_test, card_key, story_key FROM entries WHERE status = \'pending\' ORDER BY created_at ASC LIMIT 50').all();
   const { results: reqs } = await env.DB.prepare('SELECT id, text, email, created_at FROM requests WHERE status = \'new\' ORDER BY created_at DESC LIMIT 50').all();
@@ -1483,8 +1538,10 @@ ${stalled.length ? `<ul class="small">${stalled.map((o) => `<li><a href="mailto:
 <h2>Switches</h2>
 <form onsubmit="return saveSettings(event)">
 <p><label>Featured dog <select name="dotd_cadence"><option value="weekly"${f.weekly ? ' selected' : ''}>Weekly: Dog of the Week, new each Monday</option><option value="daily"${f.weekly ? '' : ' selected'}>Daily: Dog of the Day</option></select></label></p>
-<p><label>${f.name} (entry id, blank = automatic) <input name="dog_of_the_day" value="${h(s.dogOfTheDay)}" size="10"/></label></p>
-<p class="small">${f.weekly ? 'This week' : 'Today'}: ${dotdToday ? `<a href="/d/${h(dotdToday.id)}">${h(dotdToday.dog_name)}</a>` : 'nobody yet'} · Next in line${f.weekly ? ' (next Monday)' : ''}: ${dotdNext ? h(dotdNext.dog_name) : 'nobody'} · Phones getting the ${h(f.name)} notification: ${pushPhones}</p>
+<p><label>${f.name} <select name="dog_of_the_day"><option value="">Automatic (${f.weekly ? 'new each Monday' : 'new each day'})</option>${fs.choices.map((c) => `<option value="${h(c.id)}"${fs.chosen && fs.chosen.id === c.id ? ' selected' : ''}>${h(c.label)}</option>`).join('')}</select></label></p>
+<p class="small">Automatic takes turns: dogs that haven’t had a turn go first, in the order they joined the wall. A dog you choose stays the ${h(f.name)} until you set it back to Automatic.${fs.chosen_gone ? ' The dog you chose has left the wall, so it’s Automatic again.' : ''}</p>
+<div class="row" style="gap:18px;align-items:flex-start">${[[f.weekly ? 'This week' : 'Today', fs.current], [f.weekly ? 'Next Monday' : 'Tomorrow', fs.next]].map(([when, d]) => `<div style="text-align:center;width:120px"><div class="small">${when}</div>${d ? `<a href="/d/${h(d.id)}"><img src="${h(d.card)}" alt="${h(d.name)}" onerror="this.style.visibility='hidden'" style="width:120px;height:120px;object-fit:cover;border-radius:8px;display:block;margin:4px 0;background:#efe6d6"></a><div class="small"><strong>${h(d.name)}</strong>${fs.chosen && fs.chosen.id === d.id ? ' · your pick' : ''}</div>` : '<div class="small">nobody yet</div>'}</div>`).join('')}</div>
+<p class="small">Phones getting the ${h(f.name)} notification: ${pushPhones}</p>
 <p><label>Terms version recorded on new posts <input name="terms_version" value="${h(s.termsVersion)}" size="28"/></label></p>
 <p><label><input type="checkbox" name="notify_live"${s.notifyLive ? ' checked' : ''}/> Email me each time a dog goes live (the “needs your look” note always comes)</label></p>
 <p><button class="btn" type="submit">Save</button> <span class="small" id="saved"></span></p>
