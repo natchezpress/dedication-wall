@@ -95,7 +95,7 @@ async function settings(env) {
     termsVersion: s.terms_version || TERMS_VERSION_FALLBACK,
     dogOfTheDay: s.dog_of_the_day || '',
     notifyLive: (s.notify_live ?? 'true') !== 'false',
-    dotdCadence: s.dotd_cadence === 'daily' ? 'daily' : 'weekly',
+    dotdCadence: ['daily', 'monthly'].includes(s.dotd_cadence) ? s.dotd_cadence : 'weekly',
   };
 }
 
@@ -792,23 +792,39 @@ async function remove(env, request) {
 // the wall is small: a new dog each Monday (Central), the notification Monday mornings, the dog's person
 // emailed that Monday. The admin switch (settings dotd_cadence) puts it back to daily. Every word people
 // see about it comes from feature(), so the wall, the dog's page, the emails and the notifications agree.
+// 11/29 (Brock): “can you make monthly as well”: a third choice, the Dog of the Month, new on the 1st.
 function feature(cadence = 'weekly') {
-  return cadence === 'daily' ? {
-    weekly: false, name: 'Dog of the Day', current: 'today’s Dog of the Day', Current: 'Today’s Dog of the Day', span: 'day', when: 'today',
+  if (cadence === 'daily') return {
+    period: 'day', weekly: false, name: 'Dog of the Day', current: 'today’s Dog of the Day', Current: 'Today’s Dog of the Day', span: 'day', when: 'today',
     meet: 'meet the Dog of the Day each morning', get: 'get the Dog of the Day each morning at 9, your time',
     tellHead: 'New: the Dog of the Day on your phone.', tellBody: 'Each morning at 9, your time, one notification with that day’s dog.',
     welcome: 'Each morning at 9, your time: the Dog of the Day. One notification a day, nothing else.',
-  } : {
-    weekly: true, name: 'Dog of the Week', current: 'this week’s Dog of the Week', Current: 'This week’s Dog of the Week', span: 'week', when: 'this week',
+    starts: 'new each day', thisLabel: 'Today', nextLabel: 'Tomorrow', pushWhen: 'morning', pushTitle: (n) => `Today’s Dog of the Day: ${n}`,
+  };
+  if (cadence === 'monthly') return {
+    period: 'month', weekly: false, name: 'Dog of the Month', current: 'this month’s Dog of the Month', Current: 'This month’s Dog of the Month', span: 'month', when: 'this month',
+    meet: 'meet the Dog of the Month on the first of each month', get: 'get the Dog of the Month on the first of each month at 9, your time',
+    tellHead: 'New: the Dog of the Month on your phone.', tellBody: 'On the first of each month at 9, your time, one notification with that month’s dog.',
+    welcome: 'On the first of each month at 9, your time: the Dog of the Month. One notification a month, nothing else.',
+    starts: 'new on the 1st', thisLabel: 'This month', nextLabel: 'Next month', pushWhen: 'first-of-the-month', pushTitle: (n) => `Dog of the Month: ${n}`,
+  };
+  return {
+    period: 'week', weekly: true, name: 'Dog of the Week', current: 'this week’s Dog of the Week', Current: 'This week’s Dog of the Week', span: 'week', when: 'this week',
     meet: 'meet the Dog of the Week every Monday', get: 'get the Dog of the Week every Monday at 9, your time',
     tellHead: 'New: the Dog of the Week on your phone.', tellBody: 'Every Monday at 9, your time, one notification with that week’s dog.',
     welcome: 'Every Monday at 9, your time: the Dog of the Week. One notification a week, nothing else.',
+    starts: 'new each Monday', thisLabel: 'This week', nextLabel: 'Next Monday', pushWhen: 'Monday-morning', pushTitle: (n) => `Dog of the Week: ${n}`,
   };
 }
 const dayAdd = (day, n) => new Date(Date.parse(`${day}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 const weekday = (day) => new Date(Date.parse(`${day}T12:00:00Z`)).getUTCDay(); // 0 Sunday, 1 Monday …
 const weekStart = (day) => dayAdd(day, -((weekday(day) + 6) % 7));            // that week's Monday
-const periodStart = (cadence, day) => (cadence === 'daily' ? day : weekStart(day));
+const monthStart = (day) => `${day.slice(0, 8)}01`;
+const periodStart = (cadence, day) => (cadence === 'daily' ? day : cadence === 'monthly' ? monthStart(day) : weekStart(day));
+// The first day of the period after the one holding `day`, and whether `day` is a period's first day.
+const nextPeriodStart = (cadence, day) => (cadence === 'daily' ? dayAdd(day, 1)
+  : cadence === 'monthly' ? monthStart(dayAdd(monthStart(day), 31)) : dayAdd(weekStart(day), 7));
+const periodBegins = (cadence, day) => periodStart(cadence, day) === day;
 
 // One dog per period (a Central day, or a week starting Monday), kept in dotd_log under the period's first
 // day so the wall, the dog's page, the email and the notification all agree. Brock's admin override
@@ -862,13 +878,13 @@ async function featuredState(env) {
   const chosen = s.dogOfTheDay ? results.find((e) => e.id === s.dogOfTheDay) : null;
   const day = centralDay();
   const current = await dogOfTheDay(env, day);
-  const nextStart = f.weekly ? dayAdd(weekStart(day), 7) : dayAdd(day, 1);
+  const nextStart = nextPeriodStart(s.dotdCadence, day);
   const nextRow = chosen || (await (async () => {
     const n = await nextInLine(env, nextStart);
     return n ? env.DB.prepare('SELECT id, dog_name, mode, card_key FROM entries WHERE id = ?').bind(n.id).first() : null;
   })());
   return {
-    mode: f.weekly ? 'weekly' : 'daily', name: f.name,
+    mode: s.dotdCadence, name: f.name,
     automatic: !chosen,
     chosen: dog(chosen),
     chosen_gone: !!(s.dogOfTheDay && !chosen), // a chosen dog that has since left the wall: it's automatic again
@@ -881,7 +897,7 @@ async function setFeatured(env, b) {
   const stmts = [];
   const put = (k, v) => env.DB.prepare('INSERT INTO settings (key, value, updated_at) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at').bind(k, v, now());
   if ('mode' in b) {
-    if (!['weekly', 'daily'].includes(String(b.mode))) return 'mode is weekly or daily';
+    if (!['weekly', 'daily', 'monthly'].includes(String(b.mode))) return 'mode is weekly, daily or monthly';
     stmts.push(put('dotd_cadence', String(b.mode)));
   }
   if ('choose' in b) {
@@ -903,16 +919,17 @@ async function setFeatured(env, b) {
 const MORNING = [9, 11];        // local hours: from, up to (not including)
 const HOME_TZ = 'America/Chicago';
 const PUSH_PER_TICK = 30;       // phones per tick, well inside a Worker's outbound-request allowance
-const DOTD_MAIL_GAP = 30 * 86400; // a dog's person hears "Dog of the Day" at most once a month
+const DOTD_MAIL_GAP = 27 * 86400; // a dog's person hears it at most once a month (27 days, so February's 1st still counts)
 
 async function morning(env, ts = Date.now()) {
   const out = { mail: null, push: null };
   const hour = centralHour(ts);
   if (hour >= MORNING[0] && hour < MORNING[1]) {
     const day = centralDay(ts);
-    const f = feature((await settings(env)).dotdCadence);
+    const cad = (await settings(env)).dotdCadence;
+    const f = feature(cad);
     const e = await dogOfTheDay(env, day);
-    if (e && (!f.weekly || weekday(day) === 1)) {
+    if (e && periodBegins(cad, day)) {
       Object.assign(out, { day, dog: e.dog_name });
       const claim = await env.DB.prepare('UPDATE dotd_log SET mailed_at = ? WHERE day = ? AND mailed_at IS NULL').bind(now(), day).run();
       if (claim.meta.changes) out.mail = await dotdOwnerMail(env, e, day, f);
@@ -1016,15 +1033,16 @@ async function pushOne(env, sub, payload, v) {
 
 async function pushMorning(env, ts) {
   // Which phones' time zones are at 9 (or 10) right now? Phones that never told us count as Central.
-  // Weekly, only the ones where it is Monday.
-  const f = feature((await settings(env)).dotdCadence);
+  // Weekly, only the ones where it is Monday; monthly, only where it is the 1st.
+  const cad = (await settings(env)).dotdCadence;
+  const f = feature(cad);
   const { results: zones } = await env.DB.prepare('SELECT DISTINCT COALESCE(tz, ?) AS tz FROM push_subs').bind(HOME_TZ).all();
   const due = [];
   for (const z of zones) {
     const tz = validZone(z.tz) || HOME_TZ;
     const hour = centralHour(ts, tz);
     const day = centralDay(ts, tz);
-    if (hour >= MORNING[0] && hour < MORNING[1] && (!f.weekly || weekday(day) === 1)) due.push({ tz: z.tz, day });
+    if (hour >= MORNING[0] && hour < MORNING[1] && periodBegins(cad, day)) due.push({ tz: z.tz, day });
   }
   if (!due.length) return { sent: 0 };
   const e = await dogOfTheDay(env, centralDay(ts));
@@ -1042,7 +1060,7 @@ async function pushMorning(env, ts) {
   const v = await vapid(env);
   const line = e.line.length > 110 ? `${e.line.slice(0, 107).trimEnd()}…` : e.line;
   const payload = {
-    title: f.weekly ? `Dog of the Week: ${e.dog_name}` : `Today’s Dog of the Day: ${e.dog_name}`, body: line, tag: 'dotd',
+    title: f.pushTitle(e.dog_name), body: line, tag: 'dotd',
     url: `/d/${e.id}?utm_source=push&utm_medium=push&utm_campaign=ops-57`,
     image: `${site(env)}/p/${e.id}/card.jpg${picV(e.card_key) ? `?v=${picV(e.card_key)}` : ''}`,
   };
@@ -1421,7 +1439,7 @@ async function admin(env, request, url) {
   }
   if (p === 'featured' && request.method === 'GET') return json({ ok: true, featured: await featuredState(env) });
   if (p === 'featured' && request.method === 'POST') {
-    // {"choose": "<entry id>"} or {"choose": null} for Automatic; optional {"mode": "weekly"|"daily"}.
+    // {"choose": "<entry id>"} or {"choose": null} for Automatic; optional {"mode": "weekly"|"daily"|"monthly"}.
     const err = await setFeatured(env, await request.json().catch(() => ({})));
     if (err) return bad(err);
     return json({ ok: true, featured: await featuredState(env) });
@@ -1430,7 +1448,7 @@ async function admin(env, request, url) {
   if (p === 'settings' && request.method === 'POST') {
     const b = await request.json().catch(() => ({}));
     const allowed = ['terms_version', 'dog_of_the_day', 'notify_live', 'dotd_cadence'];
-    if ('dotd_cadence' in b && !['daily', 'weekly'].includes(String(b.dotd_cadence))) return bad('dotd_cadence is daily or weekly');
+    if ('dotd_cadence' in b && !['daily', 'weekly', 'monthly'].includes(String(b.dotd_cadence))) return bad('dotd_cadence is daily, weekly or monthly');
     if (b.dog_of_the_day && !(await env.DB.prepare('SELECT 1 FROM entries WHERE id = ? AND status = \'live\' AND is_test = 0').bind(String(b.dog_of_the_day)).first())) return bad('that dog isn’t on the wall');
     const stmts = [];
     for (const [k, v] of Object.entries(b)) {
@@ -1537,10 +1555,10 @@ ${liveRows.length ? `<ul class="small">${liveRows.map((e) => `<li><a href="/d/${
 ${stalled.length ? `<ul class="small">${stalled.map((o) => `<li><a href="mailto:${h(o.email)}">${h(o.email)}</a> · asked to sign in ${h(centralDateTime(o.link_sent_at))}${o.links_n > 1 ? ` (${o.links_n} emails that day)` : ''} · ${o.signed_in ? '<strong>signed in</strong>, then stopped' : 'never used the link or code'}</li>`).join('')}</ul>` : '<p class="small">Nobody this week.</p>'}
 <h2>Switches</h2>
 <form onsubmit="return saveSettings(event)">
-<p><label>Featured dog <select name="dotd_cadence"><option value="weekly"${f.weekly ? ' selected' : ''}>Weekly: Dog of the Week, new each Monday</option><option value="daily"${f.weekly ? '' : ' selected'}>Daily: Dog of the Day</option></select></label></p>
-<p><label>${f.name} <select name="dog_of_the_day"><option value="">Automatic (${f.weekly ? 'new each Monday' : 'new each day'})</option>${fs.choices.map((c) => `<option value="${h(c.id)}"${fs.chosen && fs.chosen.id === c.id ? ' selected' : ''}>${h(c.label)}</option>`).join('')}</select></label></p>
+<p><label>Featured dog <select name="dotd_cadence">${[['weekly', 'Weekly: Dog of the Week, new each Monday'], ['monthly', 'Monthly: Dog of the Month, new on the 1st'], ['daily', 'Daily: Dog of the Day']].map(([v, t]) => `<option value="${v}"${s.dotdCadence === v ? ' selected' : ''}>${t}</option>`).join('')}</select></label></p>
+<p><label>${f.name} <select name="dog_of_the_day"><option value="">Automatic (${f.starts})</option>${fs.choices.map((c) => `<option value="${h(c.id)}"${fs.chosen && fs.chosen.id === c.id ? ' selected' : ''}>${h(c.label)}</option>`).join('')}</select></label></p>
 <p class="small">Automatic takes turns: dogs that haven’t had a turn go first, in the order they joined the wall. A dog you choose stays the ${h(f.name)} until you set it back to Automatic.${fs.chosen_gone ? ' The dog you chose has left the wall, so it’s Automatic again.' : ''}</p>
-<div class="row" style="gap:18px;align-items:flex-start">${[[f.weekly ? 'This week' : 'Today', fs.current], [f.weekly ? 'Next Monday' : 'Tomorrow', fs.next]].map(([when, d]) => `<div style="text-align:center;width:120px"><div class="small">${when}</div>${d ? `<a href="/d/${h(d.id)}"><img src="${h(d.card)}" alt="${h(d.name)}" onerror="this.style.visibility='hidden'" style="width:120px;height:120px;object-fit:cover;border-radius:8px;display:block;margin:4px 0;background:#efe6d6"></a><div class="small"><strong>${h(d.name)}</strong>${fs.chosen && fs.chosen.id === d.id ? ' · your pick' : ''}</div>` : '<div class="small">nobody yet</div>'}</div>`).join('')}</div>
+<div class="row" style="gap:18px;align-items:flex-start">${[[f.thisLabel, fs.current], [f.nextLabel, fs.next]].map(([when, d]) => `<div style="text-align:center;width:120px"><div class="small">${when}</div>${d ? `<a href="/d/${h(d.id)}"><img src="${h(d.card)}" alt="${h(d.name)}" onerror="this.style.visibility='hidden'" style="width:120px;height:120px;object-fit:cover;border-radius:8px;display:block;margin:4px 0;background:#efe6d6"></a><div class="small"><strong>${h(d.name)}</strong>${fs.chosen && fs.chosen.id === d.id ? ' · your pick' : ''}</div>` : '<div class="small">nobody yet</div>'}</div>`).join('')}</div>
 <p class="small">Phones getting the ${h(f.name)} notification: ${pushPhones}</p>
 <p><label>Terms version recorded on new posts <input name="terms_version" value="${h(s.termsVersion)}" size="28"/></label></p>
 <p><label><input type="checkbox" name="notify_live"${s.notifyLive ? ' checked' : ''}/> Email me each time a dog goes live (the “needs your look” note always comes)</label></p>
@@ -1656,7 +1674,7 @@ async function weekSummary(env, t) {
     [n.notes ? `Evening emails: ${n.notes}, to ${n.notePeople} ${n.notePeople === 1 ? 'person' : 'people'} on ${Object.keys(evenings).length} ${Object.keys(evenings).length === 1 ? 'evening' : 'evenings'} (${byEvening})` : 'Evening emails: none',
       'On Sunday between 6 and 8 p.m., someone who has posted gets one email: the week’s new hearts on their dogs and the week’s new dogs, with pictures. No news, no email; at most once a week (since Nov 21; before that, hearts went out any evening).'],
     [`Stepped back: ${stepped} this week`, `${stepLine ? `${stepLine}. ` : 'Nobody stepped back. '}Emails off now: ${n.offAll} ${n.offAll === 1 ? 'person' : 'people'}. Who and when: the admin page, and the 7 a.m. email the morning after.`],
-    [`Phones getting the ${f.name}: ${n.phones}`, `Phones that turned on the ${f.weekly ? 'Monday-morning' : 'morning'} notification about the ${f.name}. iPhones can only do it from the wall saved to the home screen.`],
+    [`Phones getting the ${f.name}: ${n.phones}`, `Phones that turned on the ${f.pushWhen} notification about the ${f.name}. iPhones can only do it from the wall saved to the home screen.`],
     [`Background requests waiting: ${n.requests}`, 'Backgrounds visitors asked for that you haven’t marked done.'],
     [`Failures this week: ${n.fails}`, n.fails ? 'Things that broke, each one explained on the admin page.' : 'Nothing broke.'],
   ];
