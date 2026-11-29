@@ -1006,7 +1006,10 @@ function watchForLive(id) {
 // where he signs in once in the app; after that the link shows. Nothing on screen hints at the taps.
 function showAdminLink(cfg) { if (cfg?.admin) $('#admin-link').hidden = false; }
 // The featured dog's words follow the admin switch (11/13: Dog of the Week while the wall is small).
-function showFeature(cfg) { if (cfg?.dotd === 'daily') $('#feature-meet').textContent = 'meet the Dog of the Day each morning'; }
+function showFeature(cfg) {
+  const meet = { daily: 'meet the Dog of the Day each morning', monthly: 'meet the Dog of the Month on the first of each month' }[cfg?.dotd];
+  if (meet) $('#feature-meet').textContent = meet;
+}
 {
   let taps = 0, first = 0;
   $('#tagline').addEventListener('click', () => {
