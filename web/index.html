@@ -32,7 +32,7 @@
        phone turns); it stops facing front, holds a beat, and fades into the maker. It plays on each launch
        from the home-screen icon (the manifest opens /?utm_source=homescreen…), once per browser session on
        a computer (11/13: a mouse or trackpad; phones in the browser still skip it), and on any page with
-       ?splash=1, for trying it anywhere. Esc, or a tap on the medallion, skips it (11/19). The cream matches the manifest's background, so it follows the
+       ?splash=1, for trying it anywhere. Esc, or a tap on the medallion, skips it (11/19). Never for a visit from an ad (12/4). The cream matches the manifest's background, so it follows the
        phone's own launch screen without a flash. -->
   <style>
     #splash { position: fixed; inset: 0; z-index: 9999; display: none; align-items: center; justify-content: center; background: #f7f1e6; pointer-events: none; }
@@ -62,6 +62,11 @@
         var computer = !!(window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches);
         var seen = false;
         try { seen = sessionStorage.getItem('dw_splash') === '1'; } catch (e) { /* private mode */ }
+        // 12/4 (Brock, “Go on all four”: skip the medallion for anyone arriving from an ad). An ad visit is
+        // one whose address says so: a paid utm_medium (the November Meta ad used “paid-social”), or a click
+        // ID an ad platform adds. They see the page at once, and not the medallion later in the same visit.
+        var ad = /[?&]utm_medium=[^&#]*(paid|cpc|ppc|cpm|display)/i.test(q) || /[?&](gclid|gbraid|wbraid|dclid|fbclid|ttclid|msclkid|twclid|li_fat_id)=/i.test(q);
+        if (ad && !force) { try { sessionStorage.setItem('dw_splash', '1'); } catch (e) { /* private mode */ } return; }
         if (!force && !(app && (launch || !seen)) && !(computer && !seen)) return;
         try { sessionStorage.setItem('dw_splash', '1'); } catch (e) { /* private mode */ }
         var root = document.documentElement;
