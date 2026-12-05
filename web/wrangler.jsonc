@@ -3,9 +3,11 @@
   // Built by Workers Builds on every push (root web/, `npm run build`, `npx wrangler deploy` on main,
   // `npx wrangler preview` on every other branch). The static maker is served from ./dist through the
   // ASSETS binding; worker.js answers everything else.
-  // The repository is natchezpress/dedication-wall (renamed from your-dogs-journey on 11/13/26). The Worker
-  // keeps the name below, which its workers.dev and preview addresses are built from.
-  "name": "your-dogs-journey",
+  // The repository is natchezpress/dedication-wall (renamed from your-dogs-journey on 11/13/26), and the
+  // Worker was renamed to match in the Cloudflare dashboard on 12/5/26 (Brock: “Do it now it’s fine”).
+  // The name below must match the Worker’s, or Workers Builds stops deploying. Its workers.dev and preview
+  // addresses are built from it. Never `wrangler deploy` by hand with an old name: that makes a second, empty Worker.
+  "name": "dedication-wall",
   "main": "src/worker.js",
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat"],
@@ -46,13 +48,13 @@
   },
   "observability": { "enabled": true },
 
-  // Branch previews (wall-your-dogs-journey.brock-535.workers.dev and the like) get their own storage,
+  // Branch previews (<branch>-dedication-wall.brock-535.workers.dev) get their own storage,
   // so test dogs never touch the real wall. Migrations for the preview database run from scripts/migrate.mjs.
   "previews": {
     "vars": {
       "POSTING_ENABLED": "true",
       "DEV_MODE": "true",
-      "SITE_URL": "https://wall-your-dogs-journey.brock-535.workers.dev",
+      "SITE_URL": "https://wall-dedication-wall.brock-535.workers.dev",
       "CONTACT_EMAIL": "admin@brockalston.com",
       "MAGNET_URL": "https://dl.bookfunnel.com/w8akj9mgc4",
       "POSTAL_ADDRESS": "Natchez Press LLC · 2000 Mallory Ln, Suite 290 #1075 · Franklin, TN 37067"

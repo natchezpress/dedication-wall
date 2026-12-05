@@ -23,7 +23,7 @@ npm run dev
 `SESSION_SECRET`, `ADMIN_TOKEN`, `ANTHROPIC_API_KEY` (screening), `RESEND_API_KEY` and `MAIL_FROM` (email), `MAILERLITE_API_KEY` and `MAILERLITE_GROUP_ID` (newsletter).
 
 ## Domain
-Live at **https://dedication.jetsonsjourney.com** (Worker → Domains → Add Domain). A Worker custom domain needs the whole zone on Cloudflare, so jetsonsjourney.com's nameservers were moved from Wix to Cloudflare on 2026-10-28 (martin/maya.ns.cloudflare.com); its old records (GitHub Pages bounce to brockalston.com/jetsonsjourney, www CNAME, MX, SPF) were copied over as DNS-only. brockalston.com stays on Wix untouched. Test URL: https://your-dogs-journey.brock-535.workers.dev.
+Live at **https://dedication.jetsonsjourney.com** (Worker → Domains → Add Domain). A Worker custom domain needs the whole zone on Cloudflare, so jetsonsjourney.com's nameservers were moved from Wix to Cloudflare on 2026-10-28 (martin/maya.ns.cloudflare.com); its old records (GitHub Pages bounce to brockalston.com/jetsonsjourney, www CNAME, MX, SPF) were copied over as DNS-only. brockalston.com stays on Wix untouched. Test URL: https://dedication-wall.brock-535.workers.dev (the Worker was named `your-dogs-journey` until Dec 5, 2026; that address no longer answers).
 
 ## Layout
 - `index.html` — landing (Jetson's entry No. 1) and the four-step maker
