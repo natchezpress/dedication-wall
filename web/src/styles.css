@@ -134,6 +134,10 @@ textarea { resize: vertical; }
 .code-row input { font-size: 22px; letter-spacing: 0.18em; font-variant-numeric: tabular-nums; }
 .home-keep { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 14px; }
 .home-keep .hint { margin-top: 8px; }
+.book-offer { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 14px; }
+.book-offer p { margin: 0; }
+.book-offer .actions-inline { margin: 10px 0 0; }
+.book-offer .hint { margin-top: 8px; }
 .dev-link { display: inline-block; margin-top: 8px; font-family: var(--sans); font-size: 14px; }
 .bottom { text-align: center; color: var(--quiet); font-size: 15px; padding-bottom: 48px; }
 @media (min-width: 720px) {
