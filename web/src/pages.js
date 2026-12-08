@@ -45,6 +45,7 @@ footer a{color:var(--quiet)}
 .owner .lab{font-family:var(--sans);font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--gold);margin-bottom:6px}
 .owner p{margin:0 0 8px}
 .owner textarea{width:100%;font:inherit;font-size:16px;padding:10px 12px;border:1px solid #e3d9c7;border-radius:10px;background:#fff;color:var(--ink);resize:vertical}
+.series{text-align:center;color:var(--quiet);margin:28px 0 0}
 .tell{max-width:640px;margin:36px auto 0;padding:18px 0 0;border-top:1px solid #e3d9c7}
 .tell h2{font-size:24px;font-weight:500;margin:0 0 6px}
 .tell label{display:block;margin:10px 0 6px}.tell label span{display:block;font-size:15px;color:var(--quiet);margin-bottom:4px}
@@ -103,6 +104,13 @@ const nav = (on) => ['/wall|The wall', '/memory|In Memory', '/|Make yours'].map(
 
 // Tell friends about the wall: up to five addresses, any separator; opens the reader's own mail app.
 // Nothing is sent from the server and no address is kept.
+// 12/8 (Brock, by button: “Series link,” the series chat's request of 11/22): one quiet line on the main wall
+// (not In Memory) so a visitor who came from somewhere else learns the animated series exists. The full
+// episodes play only on brockalston.com/series.
+const SERIES_URL = 'https://www.brockalston.com/series?utm_source=wall&utm_medium=referral&utm_campaign=ops-57&utm_content=series-link';
+const seriesHtml = `<p class="series">Jetson’s story is also an animated series. <a href="${SERIES_URL}" id="series-link">Watch it →</a></p>
+<script>document.getElementById('series-link').addEventListener('click',function(){try{gtag('event','series_link_tapped')}catch(x){}});</script>`;
+
 const tellHtml = (site) => `
 <section class="tell" aria-labelledby="tell-title">
   <h2 id="tell-title">Know a dog who deserves one?</h2>
@@ -154,6 +162,7 @@ export function wallPage({ entries, dotd, memory = false, site, feature = DAILY 
 ${!memory && dotd ? `<div class="dotd"><img src="${withV(`/p/${h(dotd.id)}/card.jpg`, dotd.card_key)}" alt="" /><div><div class="lab">${h(feature.name)}</div><div class="dogname" style="font-size:26px;margin:2px 0 4px">${h(dotd.dog_name)}</div><div class="line" style="font-size:18px;margin:0 0 6px">${h(dotd.line)}</div><a href="/d/${h(dotd.id)}">See the page →</a></div></div>` : ''}
 <p class="lede">${memory ? 'For the dogs who are gone. Hearts are welcome.' : 'Newest first. Tap a dog to see the page and leave a heart.'}</p>
 ${entries.length ? `<div class="grid">${entries.map(cardHtml).join('')}</div>` : `<div class="empty">${memory ? 'No dedications here yet.' : 'The wall is empty for now. Be the first: <a href="/">make a dedication</a>.'}</div>`}
+${memory ? '' : seriesHtml}
 ${tellHtml(site)}`;
   return layout({ title, description, url: `${site}${memory ? '/memory' : '/wall'}`, body, nav: nav(memory ? '/memory' : '/wall') });
 }

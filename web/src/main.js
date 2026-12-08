@@ -601,6 +601,29 @@ function shareLivePage(url) {
   setTimeout(() => nudge('share-live', $('#share-instagram')), 600);
 }
 
+// 12/8 (Brock, by button: “Signed copy offer,” the series chat's request of 11/22): once a dog is posted, one
+// quiet offer of the book signed to that dog, below the share choices and never in front of them. No counts,
+// no hype. The links are the Square signed-copy links ($22.99 / $33.99 plus $6 shipping, tax at checkout);
+// Square's checkout asks “Personalize to (name), or type ‘none’,” so the hint says what to type there. Square
+// carries the tags through to its checkout page, and the wall counts the taps itself.
+const BOOK_TAGS = 'utm_source=wall&utm_medium=referral&utm_campaign=ops-57&utm_content=post-confirm';
+function showBookOffer() {
+  const name = state.name.trim();
+  if (!name) return;
+  const memory = state.mode === 'inMemory';
+  const cite = document.createElement('cite'); cite.textContent = 'Jetson’s Journey';
+  $('#book-offer-line').replaceChildren('Want a copy of ', cite, ` signed ${memory ? 'in memory of' : 'to'} ${name}?`);
+  $('#book-offer-hint').textContent = `Prices include shipping; tax is added at checkout. Write “${memory ? `In memory of ${name}` : name}” in the “Personalize to” box.`;
+  for (const id of ['#book-pb', '#book-hc']) {
+    const a = $(id);
+    a.href = `${a.href.split('?')[0]}?${BOOK_TAGS}`;
+  }
+  $('#book-offer').hidden = false;
+  track('book_offer_shown', { memory });
+}
+$('#book-pb').addEventListener('click', () => track('book_offer_tapped', { format: 'paperback' }));
+$('#book-hc').addEventListener('click', () => track('book_offer_tapped', { format: 'hardcover' }));
+
 // ---------- post it to the wall ----------
 // The maker keeps a draft (fields + the original photo) in this browser so a reload after the
 // sign-in link, or a tab the phone threw away, lands back on the same dedication.
@@ -878,6 +901,7 @@ $('#post-form').addEventListener('submit', async (ev) => {
     $('#post-done').hidden = false;
     showHomeKeep();
     shareLivePage(j.url);
+    showBookOffer();
     watchForLive(j.id);
     $('#post-done').scrollIntoView({ behavior: 'smooth', block: 'start' });
     clearDraft();
