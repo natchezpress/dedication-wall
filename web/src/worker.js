@@ -1191,10 +1191,14 @@ async function photo(env, request, rest) {
 }
 
 const PIC_SIZES = { 'card-360.webp': 360, 'card-640.webp': 640, 'story-760.webp': 760, 'story-1330.webp': 1330 };
-// Where a picture's small copy is kept in R2: beside the original, named after it, so a replaced picture
-// (new key) gets a new small copy, and deleting the originals can delete these too.
-const smallKey = (key, width) => `${key}.w${width}.webp`;
-const smallKeys = (e) => Object.entries(PIC_SIZES).map(([name, w]) => { const k = name.startsWith('card') ? e.card_key : e.story_key; return k && smallKey(k, w); }).filter(Boolean);
+// WebP quality for the small copies. 12/10: 80 made Jetson's gold-leaf story 286 KB at 760 wide; 60 looks the
+// same side by side at twice the size and is a quarter to a half smaller (Charlie Hof's 79 KB → 44 KB).
+const PIC_Q = 60;
+// Where a picture's small copy is kept in R2: beside the original, named after it and the quality, so a
+// replaced picture (new key) or a new quality gets a new copy, and deleting the originals deletes these too.
+const smallKey = (key, width) => `${key}.w${width}q${PIC_Q}.webp`;
+const oldSmallKey = (key, width) => `${key}.w${width}.webp`; // #80/#81's copies at quality 80
+const smallKeys = (e) => Object.entries(PIC_SIZES).flatMap(([name, w]) => { const k = name.startsWith('card') ? e.card_key : e.story_key; return k ? [smallKey(k, w), oldSmallKey(k, w)] : []; });
 
 // The small copy: from R2 if it has been made, otherwise made once now by Cloudflare's image service from the
 // full-size JPEG (one transformation per picture, kept, so the monthly allowance is barely touched) and kept.
@@ -1206,10 +1210,11 @@ async function smallPic(env, url, id, kind, key, width) {
   try {
     const v = picV(key);
     const src = `${url.origin}/p/${id}/${kind}.jpg${v ? `?v=${v}` : ''}`;
-    const r = await fetch(src, { cf: { image: { width, fit: 'scale-down', format: 'webp', quality: 80, metadata: 'none' } } });
+    const r = await fetch(src, { cf: { image: { width, fit: 'scale-down', format: 'webp', quality: PIC_Q, metadata: 'none' } } });
     if (!r.ok || !(r.headers.get('content-type') || '').startsWith('image/webp')) return null;
     const buf = await r.arrayBuffer();
     await env.PHOTOS.put(sk, buf, { httpMetadata: { contentType: 'image/webp' } });
+    await env.PHOTOS.delete(oldSmallKey(key, width)).catch(() => {});
     return { body: buf };
   } catch (err) {
     console.error('small picture', id, kind, err);
