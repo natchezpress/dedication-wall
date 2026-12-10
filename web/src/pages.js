@@ -1,5 +1,6 @@
 // Server-rendered pages for the wall. Same paper, ink, navy and EB Garamond as the maker.
 import { escapeHtml as h, centralDateTime } from './lib.js';
+import { FONT_FACES, FONT_PRELOADS } from './fonts.js';
 
 const CSS = `
 :root{--paper:#f7f1e6;--paper-2:#efe6d6;--ink:#2b2622;--quiet:#6f665d;--navy:#1f2a44;--gold:#b48a3c;--serif:"EB Garamond",Georgia,serif;--sans:system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -17,7 +18,7 @@ h1 a{text-decoration:none;color:inherit}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
 @media(min-width:720px){.grid{grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}}
 .card{display:block;text-decoration:none;color:inherit;background:#fff;border:1px solid #e3d9c7;border-radius:10px;overflow:hidden;box-shadow:0 1px 2px rgba(0,0,0,.05)}
-.card img{display:block;width:100%;aspect-ratio:1/1;object-fit:cover;background:var(--paper-2)}
+.card img{display:block;width:100%;height:auto;aspect-ratio:1/1;object-fit:cover;background:var(--paper-2)}
 .card .meta{padding:8px 10px 10px;font-family:var(--sans);font-size:13px;display:flex;justify-content:space-between;align-items:center;gap:8px}
 .card .name{font-family:var(--serif);font-size:17px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hearts{color:var(--quiet);white-space:nowrap}
@@ -28,7 +29,7 @@ h1 a{text-decoration:none;color:inherit}
 .dotd .lab{font-family:var(--sans);font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--gold)}
 .dog{display:grid;gap:18px;grid-template-columns:1fr}
 @media(min-width:720px){.dog{grid-template-columns:minmax(0,420px) 1fr;align-items:start}}
-.dog img.story{width:100%;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.12)}
+.dog img.story{display:block;width:100%;height:auto;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.12);background:var(--paper-2)}
 .dog .words{padding-top:6px}
 .mode{font-family:var(--sans);font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:var(--quiet)}
 .dogname{font-size:34px;font-weight:500;margin:4px 0 8px}
@@ -70,15 +71,14 @@ ${analytics ? `<script async src="https://www.googletagmanager.com/gtag/js?id=G-
 ${url ? `<meta property="og:url" content="${h(url)}" />` : ''}
 ${image ? `<meta property="og:image" content="${h(image)}" /><meta property="og:image:width" content="1648" /><meta property="og:image:height" content="1648" /><meta name="twitter:card" content="summary_large_image" /><meta name="twitter:image" content="${h(image)}" />` : ''}
 ${noindex ? '<meta name="robots" content="noindex" />' : ''}
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet" />
+${FONT_PRELOADS}
 <link rel="icon" href="/favicon.svg?v=2" type="image/svg+xml" />
 <link rel="manifest" href="/manifest.webmanifest" />
 <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" />
 <meta name="apple-mobile-web-app-title" content="Dedication" />
 <meta name="theme-color" content="#f7f1e6" />
-<style>${CSS}</style>
+<style>${FONT_FACES}
+${CSS}</style>
 </head>
 <body><div class="wrap">
 <div class="top">
@@ -147,7 +147,10 @@ const tellHtml = (site) => `
 // every picture address so browsers that cached the old pictures fetch the new ones.
 export const picV = (key) => (/-v(\d+)\.jpg$/.exec(key || '') || [])[1] || '';
 const withV = (url, key, sep = '?') => (picV(key) ? `${url}${sep}v=${picV(key)}` : url);
-const cardHtml = (e) => `<a class="card" href="/d/${h(e.id)}"><img src="${withV(`/p/${h(e.id)}/card.jpg`, e.card_key)}" alt="${h(e.dog_name)}" loading="lazy" /><div class="meta"><span class="name">${h(e.dog_name)}</span><span class="hearts">♥ ${e.hearts}</span></div></a>`;
+// 12/10 (PageSpeed step from 12/8): the wall shows each card at about 175 to 330 pixels, so it gets the
+// 640-wide WebP copy (about a twentieth of the full JPEG), with its size given so nothing jumps. The first
+// four, on screen at once on a phone, load right away (the first two first); the rest wait until scrolled to.
+const cardHtml = (e, i = 99) => `<a class="card" href="/d/${h(e.id)}"><img src="${withV(`/p/${h(e.id)}/card-640.webp`, e.card_key)}" width="640" height="640" alt="${h(e.dog_name)}"${i < 2 ? ' fetchpriority="high"' : i < 4 ? '' : ' loading="lazy"'} /><div class="meta"><span class="name">${h(e.dog_name)}</span><span class="hearts">♥ ${e.hearts}</span></div></a>`;
 
 const DAILY = { name: 'Dog of the Day', current: 'today’s Dog of the Day', Current: 'Today’s Dog of the Day', span: 'day' };
 
@@ -159,7 +162,7 @@ export function wallPage({ entries, dotd, memory = false, site, feature = DAILY 
     ? 'A quiet wall for the dogs we have lost, each with the dedication they deserved.'
     : 'Dogs and the dedications their people wrote for them, from readers of Jetson’s Journey.';
   const body = `
-${!memory && dotd ? `<div class="dotd"><img src="${withV(`/p/${h(dotd.id)}/card.jpg`, dotd.card_key)}" alt="" /><div><div class="lab">${h(feature.name)}</div><div class="dogname" style="font-size:26px;margin:2px 0 4px">${h(dotd.dog_name)}</div><div class="line" style="font-size:18px;margin:0 0 6px">${h(dotd.line)}</div><a href="/d/${h(dotd.id)}">See the page →</a></div></div>` : ''}
+${!memory && dotd ? `<div class="dotd"><img src="${withV(`/p/${h(dotd.id)}/card-640.webp`, dotd.card_key)}" width="120" height="120" alt="" /><div><div class="lab">${h(feature.name)}</div><div class="dogname" style="font-size:26px;margin:2px 0 4px">${h(dotd.dog_name)}</div><div class="line" style="font-size:18px;margin:0 0 6px">${h(dotd.line)}</div><a href="/d/${h(dotd.id)}">See the page →</a></div></div>` : ''}
 <p class="lede">${memory ? 'For the dogs who are gone. Hearts are welcome.' : 'Newest first. Tap a dog to see the page and leave a heart.'}</p>
 ${entries.length ? `<div class="grid">${entries.map(cardHtml).join('')}</div>` : `<div class="empty">${memory ? 'No dedications here yet.' : 'The wall is empty for now. Be the first: <a href="/">make a dedication</a>.'}</div>`}
 ${memory ? '' : seriesHtml}
@@ -219,7 +222,7 @@ export function dogPage({ e, site, hearted = false, owner = null, dotd = false, 
   }
   const body = `
 <div class="dog"${hearted ? ' data-hearted="1"' : ''}>
-  <img class="story" src="${withV(`/p/${h(e.id)}/story.jpg${q}`, e.story_key, q ? '&' : '?')}" alt="${h(e.dog_name)}’s dedication page" />
+  <img class="story" src="${withV(`/p/${h(e.id)}/story-1330.webp${q}`, e.story_key, q ? '&' : '?')}" width="1330" height="2376" fetchpriority="high" alt="${h(e.dog_name)}’s dedication page" />
   <div class="words">
     ${dotd ? `<div class="dotd-ribbon">${h(feature.Current)}</div>` : ''}
     <div class="mode">${modeText}</div>
