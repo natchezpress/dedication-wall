@@ -360,7 +360,7 @@ async function rejectEntry(env, e) {
 }
 
 async function deletePhotos(env, e) {
-  try { await env.PHOTOS.delete([e.photo_key, e.story_key, e.feed_key, e.card_key].filter(Boolean)); }
+  try { await env.PHOTOS.delete([e.photo_key, e.story_key, e.feed_key, e.card_key, ...smallKeys(e)].filter(Boolean)); }
   catch (err) { console.error('photo delete', e.id, err); }
 }
 
@@ -1145,16 +1145,21 @@ async function photo(env, request, rest) {
     if (!obj) return new Response('not found', { status: 404 });
     return new Response(obj.body, { headers: { 'content-type': obj.httpMetadata?.contentType || 'image/jpeg', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
   }
-  const m = /^([a-z0-9]+)\/(story|feed|card)\.jpg$/.exec(rest);
+  // 12/10 (PageSpeed step from 12/8): besides the full-size JPEGs, two phone-size WebP copies, card-640.webp
+  // for the wall's grid and story-1330.webp for a dog's page. Only these two sizes, so a stranger can't spend
+  // the Images allowance on sizes of their own. See servePic below.
+  const m = /^([a-z0-9]+)\/(story|feed|card)(-640|-1330)?\.(jpg|webp)$/.exec(rest);
   if (!m) return new Response('not found', { status: 404 });
+  const sized = m[3] ? `${m[2]}${m[3]}.${m[4]}` : null;
+  if (sized ? !PIC_SIZES[sized] : m[4] !== 'jpg') return new Response('not found', { status: 404 });
   const e = await env.DB.prepare('SELECT status, owner_email, story_key, feed_key, card_key FROM entries WHERE id = ?').bind(m[1]).first();
   if (!e) return new Response('not found', { status: 404 });
+  const url = new URL(request.url);
   const notLive = e.status !== 'live';
   if (notLive) {
     // The owner may preview a pending entry's images (signed key or session), and the admin may see any
     // entry's, so a post held by the screener can be judged before deciding (11/12: the queue showed no
     // picture until the post was published). Nobody else.
-    const url = new URL(request.url);
     const k = url.searchParams.get('k') || '';
     let allowed = e.status === 'pending' && k && k === (await inviteKey(env, m[1]));
     if (!allowed && e.status === 'pending') { const sess = await requireSession(env, request); allowed = !!(sess && sess.email === e.owner_email); }
@@ -1162,15 +1167,53 @@ async function photo(env, request, rest) {
     if (!allowed) return new Response('not found', { status: 404 });
   }
   const key = { story: e.story_key, feed: e.feed_key, card: e.card_key }[m[2]];
+  // A picture that isn't on the wall is never kept by a shared cache. A live one asked for at its current
+  // version (?v= matches the key, or neither has one) never changes at that address, since a replaced picture
+  // gets a new key and so a new ?v=, and browsers may keep it for a year. An old ?v= gets a day.
+  const current = (url.searchParams.get('v') || '') === picV(key);
+  const keep = notLive ? 'private, no-store' : current ? 'public, max-age=31536000, immutable' : 'public, max-age=86400';
+  if (sized && !notLive) {
+    const small = await smallPic(env, url, m[1], m[2], key, PIC_SIZES[sized]);
+    if (small) return new Response(small.body, { headers: { 'content-type': 'image/webp', 'cache-control': keep, ...(small.etag ? { etag: small.etag } : {}) } });
+  }
+  // The full-size JPEG: asked for, or standing in for a small copy that couldn't be made (a pending post, or
+  // a preview or local copy, where Cloudflare's image service doesn't run). The stand-in keeps an hour, so the
+  // small copy takes over once it can be made.
   const obj = await env.PHOTOS.get(key);
   if (!obj) return new Response('not found', { status: 404 });
   const headers = new Headers();
   obj.writeHttpMetadata(headers);
   headers.set('etag', obj.httpEtag);
-  // A picture that isn't on the wall is never kept by a shared cache.
-  headers.set('cache-control', notLive ? 'private, no-store' : 'public, max-age=86400');
+  headers.set('cache-control', sized && !notLive ? 'public, max-age=3600' : keep);
   if (notLive) headers.set('x-robots-tag', 'noindex');
   return new Response(obj.body, { headers });
+}
+
+const PIC_SIZES = { 'card-640.webp': 640, 'story-1330.webp': 1330 };
+// Where a picture's small copy is kept in R2: beside the original, named after it, so a replaced picture
+// (new key) gets a new small copy, and deleting the originals can delete these too.
+const smallKey = (key, width) => `${key}.w${width}.webp`;
+const smallKeys = (e) => [e.card_key && smallKey(e.card_key, 640), e.story_key && smallKey(e.story_key, 1330)].filter(Boolean);
+
+// The small copy: from R2 if it has been made, otherwise made once now by Cloudflare's image service from the
+// full-size JPEG (one transformation per picture, kept, so the monthly allowance is barely touched) and kept.
+// Returns null when it can't be made, and the caller serves the JPEG instead.
+async function smallPic(env, url, id, kind, key, width) {
+  const sk = smallKey(key, width);
+  const have = await env.PHOTOS.get(sk);
+  if (have) return { body: have.body, etag: have.httpEtag };
+  try {
+    const v = picV(key);
+    const src = `${url.origin}/p/${id}/${kind}.jpg${v ? `?v=${v}` : ''}`;
+    const r = await fetch(src, { cf: { image: { width, fit: 'scale-down', format: 'webp', quality: 80, metadata: 'none' } } });
+    if (!r.ok || !(r.headers.get('content-type') || '').startsWith('image/webp')) return null;
+    const buf = await r.arrayBuffer();
+    await env.PHOTOS.put(sk, buf, { httpMetadata: { contentType: 'image/webp' } });
+    return { body: buf };
+  } catch (err) {
+    console.error('small picture', id, kind, err);
+    return null;
+  }
 }
 
 async function heart(env, request) {
@@ -1395,7 +1438,7 @@ async function adminFix(env, request, id, part) {
     const keys = { story: `entries/${id}/story-v${v}.jpg`, feed: `entries/${id}/feed-v${v}.jpg`, card: `entries/${id}/card-v${v}.jpg` };
     await Promise.all(Object.entries(keys).map(([k, key]) => env.PHOTOS.put(key, files[k].stream(), { httpMetadata: { contentType: 'image/jpeg' } })));
     await env.DB.prepare('UPDATE entries SET story_key = ?, feed_key = ?, card_key = ? WHERE id = ?').bind(keys.story, keys.feed, keys.card, id).run();
-    try { await env.PHOTOS.delete([e.story_key, e.feed_key, e.card_key].filter(Boolean)); } catch { /* old files linger; harmless */ }
+    try { await env.PHOTOS.delete([e.story_key, e.feed_key, e.card_key, ...smallKeys(e)].filter(Boolean)); } catch { /* old files linger; harmless */ }
     return json({ ok: true, url: `${site(env)}/d/${id}`, v });
   }
   return bad('not found', 404);
