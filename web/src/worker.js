@@ -1145,10 +1145,11 @@ async function photo(env, request, rest) {
     if (!obj) return new Response('not found', { status: 404 });
     return new Response(obj.body, { headers: { 'content-type': obj.httpMetadata?.contentType || 'image/jpeg', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
   }
-  // 12/10 (PageSpeed step from 12/8): besides the full-size JPEGs, two phone-size WebP copies, card-640.webp
-  // for the wall's grid and story-1330.webp for a dog's page. Only these two sizes, so a stranger can't spend
-  // the Images allowance on sizes of their own. See servePic below.
-  const m = /^([a-z0-9]+)\/(story|feed|card)(-640|-1330)?\.(jpg|webp)$/.exec(rest);
+  // 12/10 (PageSpeed step from 12/8): besides the full-size JPEGs, phone-size WebP copies of the card (360 and
+  // 640 wide, for the wall's grid) and the story (760 and 1330 wide, for a dog's page); the page's srcset lets
+  // each phone take the one it needs. Only the sizes in PIC_SIZES, so a stranger can't spend the Images
+  // allowance on sizes of their own. See smallPic below.
+  const m = /^([a-z0-9]+)\/(story|feed|card)(-\d+)?\.(jpg|webp)$/.exec(rest);
   if (!m) return new Response('not found', { status: 404 });
   const sized = m[3] ? `${m[2]}${m[3]}.${m[4]}` : null;
   if (sized ? !PIC_SIZES[sized] : m[4] !== 'jpg') return new Response('not found', { status: 404 });
@@ -1189,11 +1190,11 @@ async function photo(env, request, rest) {
   return new Response(obj.body, { headers });
 }
 
-const PIC_SIZES = { 'card-640.webp': 640, 'story-1330.webp': 1330 };
+const PIC_SIZES = { 'card-360.webp': 360, 'card-640.webp': 640, 'story-760.webp': 760, 'story-1330.webp': 1330 };
 // Where a picture's small copy is kept in R2: beside the original, named after it, so a replaced picture
 // (new key) gets a new small copy, and deleting the originals can delete these too.
 const smallKey = (key, width) => `${key}.w${width}.webp`;
-const smallKeys = (e) => [e.card_key && smallKey(e.card_key, 640), e.story_key && smallKey(e.story_key, 1330)].filter(Boolean);
+const smallKeys = (e) => Object.entries(PIC_SIZES).map(([name, w]) => { const k = name.startsWith('card') ? e.card_key : e.story_key; return k && smallKey(k, w); }).filter(Boolean);
 
 // The small copy: from R2 if it has been made, otherwise made once now by Cloudflare's image service from the
 // full-size JPEG (one transformation per picture, kept, so the monthly allowance is barely touched) and kept.
