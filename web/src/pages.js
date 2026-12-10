@@ -147,10 +147,12 @@ const tellHtml = (site) => `
 // every picture address so browsers that cached the old pictures fetch the new ones.
 export const picV = (key) => (/-v(\d+)\.jpg$/.exec(key || '') || [])[1] || '';
 const withV = (url, key, sep = '?') => (picV(key) ? `${url}${sep}v=${picV(key)}` : url);
-// 12/10 (PageSpeed step from 12/8): the wall shows each card at about 175 to 330 pixels, so it gets the
-// 640-wide WebP copy (about a twentieth of the full JPEG), with its size given so nothing jumps. The first
-// four, on screen at once on a phone, load right away (the first two first); the rest wait until scrolled to.
-const cardHtml = (e, i = 99) => `<a class="card" href="/d/${h(e.id)}"><img src="${withV(`/p/${h(e.id)}/card-640.webp`, e.card_key)}" width="640" height="640" alt="${h(e.dog_name)}"${i < 2 ? ' fetchpriority="high"' : i < 4 ? '' : ' loading="lazy"'} /><div class="meta"><span class="name">${h(e.dog_name)}</span><span class="hearts">♥ ${e.hearts}</span></div></a>`;
+// 12/10 (PageSpeed step from 12/8): the wall shows each card at about 175 to 250 pixels across, so it gets a
+// WebP copy (360 or 640 wide, whichever the screen needs; about a twentieth of the full JPEG), with its size
+// given so nothing jumps. The first four, on screen at once on a phone, load right away (the first two first);
+// the rest wait until scrolled to.
+const cardSrc = (id, key) => `src="${withV(`/p/${id}/card-640.webp`, key)}" srcset="${withV(`/p/${id}/card-360.webp`, key)} 360w, ${withV(`/p/${id}/card-640.webp`, key)} 640w"`;
+const cardHtml = (e, i = 99) => `<a class="card" href="/d/${h(e.id)}"><img ${cardSrc(h(e.id), e.card_key)} sizes="(min-width:720px) 250px, calc(50vw - 22px)" width="640" height="640" alt="${h(e.dog_name)}"${i < 2 ? ' fetchpriority="high"' : i < 4 ? '' : ' loading="lazy"'} /><div class="meta"><span class="name">${h(e.dog_name)}</span><span class="hearts">♥ ${e.hearts}</span></div></a>`;
 
 const DAILY = { name: 'Dog of the Day', current: 'today’s Dog of the Day', Current: 'Today’s Dog of the Day', span: 'day' };
 
@@ -162,7 +164,7 @@ export function wallPage({ entries, dotd, memory = false, site, feature = DAILY 
     ? 'A quiet wall for the dogs we have lost, each with the dedication they deserved.'
     : 'Dogs and the dedications their people wrote for them, from readers of Jetson’s Journey.';
   const body = `
-${!memory && dotd ? `<div class="dotd"><img src="${withV(`/p/${h(dotd.id)}/card-640.webp`, dotd.card_key)}" width="120" height="120" alt="" /><div><div class="lab">${h(feature.name)}</div><div class="dogname" style="font-size:26px;margin:2px 0 4px">${h(dotd.dog_name)}</div><div class="line" style="font-size:18px;margin:0 0 6px">${h(dotd.line)}</div><a href="/d/${h(dotd.id)}">See the page →</a></div></div>` : ''}
+${!memory && dotd ? `<div class="dotd"><img src="${withV(`/p/${h(dotd.id)}/card-360.webp`, dotd.card_key)}" width="120" height="120" alt="" /><div><div class="lab">${h(feature.name)}</div><div class="dogname" style="font-size:26px;margin:2px 0 4px">${h(dotd.dog_name)}</div><div class="line" style="font-size:18px;margin:0 0 6px">${h(dotd.line)}</div><a href="/d/${h(dotd.id)}">See the page →</a></div></div>` : ''}
 <p class="lede">${memory ? 'For the dogs who are gone. Hearts are welcome.' : 'Newest first. Tap a dog to see the page and leave a heart.'}</p>
 ${entries.length ? `<div class="grid">${entries.map(cardHtml).join('')}</div>` : `<div class="empty">${memory ? 'No dedications here yet.' : 'The wall is empty for now. Be the first: <a href="/">make a dedication</a>.'}</div>`}
 ${memory ? '' : seriesHtml}
@@ -203,6 +205,8 @@ export function dogPage({ e, site, hearted = false, owner = null, dotd = false, 
   const description = e.line;
   const image = withV(`${site}/p/${e.id}/card.jpg`, e.card_key);
   const q = owner?.pending ? `?k=${h(owner.key)}` : '';
+  // The story picture as a phone-size WebP copy (760 or 1330 wide; the browser takes the one its screen needs).
+  const story = (w) => withV(`/p/${h(e.id)}/story-${w}.webp${q}`, e.story_key, q ? '&' : '?');
   let ownerHtml = '';
   if (owner) {
     const note = owner.msg === 'notlive' ? 'Invitations go out once the page is live.'
@@ -222,7 +226,7 @@ export function dogPage({ e, site, hearted = false, owner = null, dotd = false, 
   }
   const body = `
 <div class="dog"${hearted ? ' data-hearted="1"' : ''}>
-  <img class="story" src="${withV(`/p/${h(e.id)}/story-1330.webp${q}`, e.story_key, q ? '&' : '?')}" width="1330" height="2376" fetchpriority="high" alt="${h(e.dog_name)}’s dedication page" />
+  <img class="story" src="${story(1330)}" srcset="${story(760)} 760w, ${story(1330)} 1330w" sizes="(min-width:720px) 420px, calc(100vw - 32px)" width="1330" height="2376" fetchpriority="high" alt="${h(e.dog_name)}’s dedication page" />
   <div class="words">
     ${dotd ? `<div class="dotd-ribbon">${h(feature.Current)}</div>` : ''}
     <div class="mode">${modeText}</div>

@@ -1142,7 +1142,7 @@ async function showRecent() {
     const entries = j?.entries || [];
     if (entries.length < 2) return;
     const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-    $('#recent-grid').innerHTML = entries.map((e) => `<a href="/d/${esc(e.id)}"><img src="/p/${esc(e.id)}/card-640.webp${e.v ? `?v=${esc(e.v)}` : ''}" alt="${esc(e.dog_name)}’s dedication" loading="lazy" width="300" height="300" /><span>${esc(e.dog_name)}<small>♥ ${Number(e.hearts) || 0}</small></span></a>`).join('');
+    $('#recent-grid').innerHTML = entries.map((e) => `<a href="/d/${esc(e.id)}"><img src="/p/${esc(e.id)}/card-640.webp${e.v ? `?v=${esc(e.v)}` : ''}" srcset="/p/${esc(e.id)}/card-360.webp${e.v ? `?v=${esc(e.v)}` : ''} 360w, /p/${esc(e.id)}/card-640.webp${e.v ? `?v=${esc(e.v)}` : ''} 640w" sizes="(min-width:720px) 180px, 31vw" alt="${esc(e.dog_name)}’s dedication" loading="lazy" width="300" height="300" /><span>${esc(e.dog_name)}<small>♥ ${Number(e.hearts) || 0}</small></span></a>`).join('');
     $('#recent').hidden = false;
   } catch { /* the strip is a bonus */ }
 }
