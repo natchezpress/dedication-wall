@@ -6,7 +6,7 @@ import {
   json, html, bad, escapeHtml as h, validEmail, visitorHash, sendMail, screen, suggestLines,
   failure, alertIfNeeded, sense, FAILURE_LABEL, anthropic, uaFamily, newVapidKeys, encryptPush, sendPush, validZone,
 } from './lib.js';
-import { explainFailure, device, TRYING, groupFailures } from './explain.js';
+import { explainFailure, device, TRYING, groupFailures, QUIET_DAILY } from './explain.js';
 import { wallPage, dogPage, simplePage, notFoundPage, picV } from './pages.js';
 
 const TERMS_VERSION_FALLBACK = 'terms-of-use-2026-05-16';
@@ -1661,20 +1661,27 @@ async function daily(env) {
 
 // The 7 a.m. email's words (11/16): who stepped back and what broke in the 24 hours before t, or null.
 async function yesterdayEmail(env, t) {
-  const { results: rows } = await env.DB.prepare('SELECT at, kind, detail, ua, visitor, email FROM failures WHERE at > ? AND at <= ? ORDER BY at ASC LIMIT 60').bind(t - 86400, t).all();
+  const { results: all } = await env.DB.prepare('SELECT at, kind, detail, ua, visitor, email FROM failures WHERE at > ? AND at <= ? ORDER BY at ASC LIMIT 60').bind(t - 86400, t).all();
+  // 12/24 (Brock: “i've been getting these weekly”): a dropped connection on a visitor's phone (them leaving
+  // the page, or losing signal) said “Nothing, unless it keeps happening,” so it is mailed only when it does:
+  // QUIET_DAILY or more in the day. Fewer still show on /admin and in the Monday count.
+  const quiet = all.filter((r) => explainFailure(r).quiet);
+  const rows = quiet.length >= QUIET_DAILY ? all : all.filter((r) => !explainFailure(r).quiet);
   const { results: steps } = await env.DB.prepare('SELECT at, kind, email, detail FROM stepbacks WHERE at > ? AND at <= ? ORDER BY at ASC LIMIT 60').bind(t - 86400, t).all();
   if (!rows.length && !steps.length) return null;
   const f = feature((await settings(env)).dotdCadence);
   const list = await describeFailures(env, rows);
   // One item per failure, in plain words (11/16), with what to do and whether the person got through.
-  const one = (x) => `${centralDateTime(x.at)}: ${x.x.what}${x.n > 1 ? ` (${x.n} times)` : ''}${x.email ? ` ${x.email}` : ''}${x.afterText ? `, ${x.afterText}` : ''}.${x.x.todo ? ` What to do: ${x.x.todo}` : ''}`;
+  // When the quiet ones are mailed, it's because they kept happening, so their “nothing to do” no longer holds.
+  const todo = (x) => (x.x.quiet ? `Worth a look: it happened ${quiet.length} times yesterday.` : x.x.todo);
+  const one = (x) => `${centralDateTime(x.at)}: ${x.x.what.replace(/\.$/, '')}${x.n > 1 ? ` (${x.n} times)` : ''}${x.email ? ` ${x.email}` : ''}${x.afterText ? `, ${x.afterText}` : ''}.${todo(x) ? ` What to do: ${todo(x)}` : ''}`;
   const parts = [];
   if (steps.length) parts.push(`${steps.length} stepped back`);
   if (rows.length) parts.push(`${rows.length} ${rows.length === 1 ? 'thing' : 'things'} broke`);
   const stepText = steps.length ? `Stepped back:\n\n${steps.map((x) => `${centralDateTime(x.at)}: ${stepWords(x, f)}`).join('\n')}\n\n` : '';
   const failText = rows.length ? `What broke:\n\n${list.map(one).join('\n\n')}\n\n` : '';
   const stepHtml = steps.length ? `<h3 style="margin:0 0 6px">Stepped back</h3><ul>${steps.map((x) => `<li style="margin-bottom:6px">${h(stepWords(x, f))}<br><span style="color:#6f665d">${h(centralDateTime(x.at))}</span></li>`).join('')}</ul>` : '';
-  const failHtml = rows.length ? `<h3 style="margin:14px 0 6px">What broke</h3><ul>${list.map((x) => `<li style="margin-bottom:10px"><strong>${h(x.x.what)}</strong>${x.n > 1 ? ` (${x.n} times)` : ''}<br><span style="color:#6f665d">${h(centralDateTime(x.at))}${x.ua ? ` · ${h(device(x.ua))}` : ''}${x.email ? ` · ${h(x.email)}` : ''}${x.afterText ? ` · ${h(x.afterText)}` : ''}</span><br>${h(x.x.saw)}${x.x.todo ? ` <em>What to do:</em> ${h(x.x.todo)}` : ''}</li>`).join('')}</ul>` : '';
+  const failHtml = rows.length ? `<h3 style="margin:14px 0 6px">What broke</h3><ul>${list.map((x) => `<li style="margin-bottom:10px"><strong>${h(x.x.what)}</strong>${x.n > 1 ? ` (${x.n} times)` : ''}<br><span style="color:#6f665d">${h(centralDateTime(x.at))}${x.ua ? ` · ${h(device(x.ua))}` : ''}${x.email ? ` · ${h(x.email)}` : ''}${x.afterText ? ` · ${h(x.afterText)}` : ''}</span><br>${h(x.x.saw)}${todo(x) ? ` <em>What to do:</em> ${h(todo(x))}` : ''}</li>`).join('')}</ul>` : '';
   return { subject: `Dedication Wall yesterday: ${parts.join(', ')}`,
     text: `${stepText}${failText}The details: ${site(env)}/admin`,
     html: `${stepHtml}${failHtml}<p><a href="${site(env)}/admin">The details on the admin page</a></p>` };
