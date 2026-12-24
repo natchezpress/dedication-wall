@@ -58,10 +58,12 @@ const PAGE = [
     what: 'An email scanner (Microsoft Outlook’s) opened a wall link to check it was safe. Not a person.',
     saw: 'Nobody saw anything.',
     todo: 'Nothing. These are ignored from Nov 19 on.' }],
+  // quiet (12/24, Brock: “i've been getting these weekly”): left out of the 7 a.m. email unless it keeps
+  // happening (QUIET_DAILY or more in a day). Still listed on /admin and counted in the Monday summary.
   [/^unhandled: (load failed|failed to fetch|networkerror|the network connection was lost)/i, {
     what: 'Something the page asked the wall for didn’t arrive, usually a dropped connection.',
     saw: 'Probably nothing, or one step that didn’t respond.',
-    todo: NOTHING }],
+    todo: NOTHING, quiet: true }],
 ];
 
 const CAPS = {
@@ -104,6 +106,9 @@ export function explainFailure({ kind, detail = '' }) {
   }
   return (KIND[kind] || (() => ({ what: 'Something failed.', saw: '', todo: 'Worth a look if it happens again.' })))(detail);
 }
+
+// A failure that is mailed only when it keeps happening: this many or more in the 24 hours (12/24).
+export const QUIET_DAILY = 3;
 
 // Failures a person ran into while making or posting a card: worth saying whether they got through later.
 export const TRYING = (f) => ['page', 'cutout', 'words', 'post'].includes(f.kind) || (f.kind === 'mail' && /^signin/.test(f.detail || ''));

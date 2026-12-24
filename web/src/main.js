@@ -1117,7 +1117,14 @@ $('#tell-copy').addEventListener('click', async () => {
 // A JavaScript error or a dead call goes to /api/log with the step it happened on and nothing else;
 // five per page load at most. The server keeps the browser family, not the address.
 let reported = 0;
+// 12/24: a call that dies because the visitor is leaving the page (or their phone has no signal) is no
+// failure of the wall's, so it isn't reported. Brock was getting a “1 thing broke” email for these.
+let leaving = false;
+addEventListener('pagehide', () => { leaving = true; });
+document.addEventListener('visibilitychange', () => { leaving = document.visibilityState === 'hidden'; });
+const DROPPED = /^unhandled: (load failed|failed to fetch|networkerror|the network connection was lost)/i;
 function report(detail, step) {
+  if (DROPPED.test(String(detail)) && (leaving || navigator.onLine === false)) return;
   if (reported >= 5) return;
   reported++;
   try {
@@ -1152,8 +1159,9 @@ showRecent();
 async function boot() {
   $('#start').addEventListener('click', () => track('maker_start_tapped'));
   trackOnce('maker_open', { posting: 'unknown' });
-  const r = await fetch('/backgrounds/backgrounds.json');
-  state.manifest = await r.json();
+  // The maker can't start without its list of backgrounds, so a dropped connection gets one more try (12/24).
+  const getList = () => fetch('/backgrounds/backgrounds.json').then((r) => r.json());
+  state.manifest = await getList().catch(() => new Promise((ok) => setTimeout(ok, 1000)).then(getList));
   await ensureFonts();
   renderTabs(); renderGrid();
   const def = state.manifest.backgrounds.find((e) => e.default) || state.manifest.backgrounds[0];
